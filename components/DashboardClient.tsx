@@ -33,40 +33,60 @@ export default function DashboardClient({
   const update = (i: number, patch: Partial<Member>) =>
     setList((l) => l.map((m, j) => (j === i ? { ...m, ...patch } : m)));
 
-  const remove = (i: number) => setList((l) => l.filter((_, j) => j !== i));
-
-  const add = (member: Member) => {
-    setList((l) => [...l, member]);
-    setNotice({ ok: true, text: `เพิ่ม ${member.name} แล้ว — กดบันทึกการเปลี่ยนแปลงเพื่อยืนยัน` });
+  const remove = async (i: number) => {
+    if (saving) return; // กัน PUT ชนกัน — request ที่ลงทีหลังจะเขียนทับ
+    const prev = list;
+    const next = prev.filter((_, j) => j !== i);
+    setList(next);
+    if (!(await persist(next, `ลบ ${prev[i].name} แล้ว`))) {
+      setList(prev);
+    }
   };
 
-  const save = async () => {
+  const persist = async (members: Member[], okText: string): Promise<boolean> => {
+    setSaving(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/members", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(members),
+      });
+      if (res.ok) {
+        setNotice({ ok: true, text: okText });
+        router.refresh();
+        return true;
+      }
+      if (res.status === 401) window.location.assign("/login");
+      else setNotice({ ok: false, text: "บันทึกไม่สำเร็จ ลองอีกครั้ง" });
+    } catch {
+      setNotice({ ok: false, text: "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ลองอีกครั้ง" });
+    } finally {
+      setSaving(false);
+    }
+    return false;
+  };
+
+  const add = async (member: Member) => {
+    if (saving) return;
+    const prev = list;
+    setList([...prev, member]);
+    if (!(await persist([...prev, member], `เพิ่ม ${member.name} แล้ว`))) {
+      setList(prev);
+    }
+  };
+
+  const save = () => {
     if (list.some((m) => !m.name.trim())) {
       setNotice({ ok: false, text: "มีสมาชิกที่ยังไม่ได้ใส่ชื่อ" });
       return;
     }
-    setSaving(true);
-    setNotice(null);
-    const res = await fetch("/api/members", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(list),
-    });
-    setSaving(false);
-    if (res.ok) {
-      setNotice({ ok: true, text: "บันทึกแล้ว — roster อัปเดตเรียบร้อย" });
-      router.refresh();
-    } else if (res.status === 401) {
-      router.push("/login");
-    } else {
-      setNotice({ ok: false, text: "บันทึกไม่สำเร็จ ลองอีกครั้ง" });
-    }
+    void persist(list, "บันทึกแล้ว — roster อัปเดตเรียบร้อย");
   };
 
   const logout = async () => {
-    await fetch("/api/logout", { method: "POST" });
-    router.push("/login");
-    router.refresh();
+    await fetch("/api/logout", { method: "POST" }).catch(() => {});
+    window.location.assign("/login");
   };
 
   const counts = useMemo(() => {
